@@ -6,7 +6,7 @@ framing messages on a byte stream, handling many clients at once and keeping sha
 
 ## Features
 
-- Many clients at once, each handled in its own thread
+- Many clients at once, in two server versions: one thread per client (`server.py`) or `asyncio` (`server_async.py`)
 - Public messages, private messages (`/msg`), actions (`/me`, `/dance`)
 - Nickname changes with duplicate detection
 - The last 20 messages are sent to everyone who joins later
@@ -35,6 +35,17 @@ All connected clients live in a shared dictionary guarded by a `threading.Lock`.
 Joining, leaving, changing nicknames and broadcasting all take the lock,
 so two threads never see the client list in an inconsistent state.
 
+`server_async.py` is the same chat on `asyncio`, using the same protocol and working with the same client.
+It runs in a single thread, so there are no locks: state only changes between `await`s.
+Each client gets its own send queue with a background task that writes it to the socket.
+A client that stops reading fills up its queue and gets disconnected, instead of blocking everyone else
+like it does in the threaded version (where `sendall` runs while the lock is held).
+It also disconnects clients that do not send `hello` within 10 seconds.
+
+One thing I learned the hard way: `await reader.readexactly()` does not give control back to the event loop
+when the data is already buffered. A client flooding messages kept the loop busy, so the send tasks never ran
+and the queues overflowed. An `await asyncio.sleep(0)` after each message fixes it.
+
 ## Commands
 
 | Command | Description |
@@ -55,7 +66,7 @@ Requirements: Python 3.10+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 cp .env.example .env
 uv sync
-uv run server.py     # in one terminal
+uv run server.py     # in one terminal (or: uv run server_async.py)
 uv run client.py     # in one or more other terminals
 ```
 
@@ -64,6 +75,5 @@ use your LAN address only on a trusted network, as the chat has no authenticatio
 
 ## Ideas for next steps
 
-- A send queue per client, so one slow client cannot block a broadcast
-- Tests for the protocol with `pytest`
-- An `asyncio` version of the server to compare with threads
+- Tests for the protocol and both servers with `pytest`
+- Rooms (`/join`, `/rooms`)
